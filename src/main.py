@@ -1,8 +1,7 @@
-from fastapi import FastAPI, UploadFile, File, Query
-from src.schemas import ScanResponse, ScanListResponse
-from datetime import datetime, timezone
-from uuid import uuid4
-from typing import List
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from src.modules.scans.router import router as scans_router
 
 app = FastAPI(
     title="File Sentinel API",
@@ -10,35 +9,24 @@ app = FastAPI(
     version="1.0.0"
 )
 
-@app.post("/api/v1/scans", response_model=ScanResponse, status_code=200)
-async def upload_and_scan(file: UploadFile = File(...)):
-    return ScanResponse(
-        scan_id=uuid4(),
-        filename=file.filename or "unknown",
-        sha256_hash="mock_hash_1234567890abcdef",
-        size_bytes=102400,
-        detected_mime="application/pdf",
-        status="clean",
-        reasons=[],
-        scanned_at=datetime.now(timezone.utc)
-    )
+# Configuración de Ciberseguridad: CORS (Control de acceso)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"], # En producción, cambiar "*" por tu dominio real (ej. https://tuapp.com)
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-@app.get("/api/v1/scans", response_model=ScanListResponse)
-async def list_scans(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100)):
-    mock_item = ScanResponse(
-        scan_id=uuid4(),
-        filename="ejemplo.pdf",
-        sha256_hash="mock_hash_1234567890abcdef",
-        size_bytes=102400,
-        detected_mime="application/pdf",
-        status="clean",
-        reasons=[],
-        scanned_at=datetime.now(timezone.utc)
-    )
-    
-    return ScanListResponse(
-        items=[mock_item],
-        total=1,
-        page=page,
-        size=size
-    )
+# Redirección amigable de la raíz a la documentación
+@app.get("/", include_in_schema=False)
+async def root():
+    return RedirectResponse(url="/docs")
+
+# Health check para Azure / Docker
+@app.get("/health", tags=["System"])
+def health_check():
+    return {"status": "ok", "service": "file-sentinel-api"}
+
+# Montamos el módulo de escaneos
+app.include_router(scans_router)
