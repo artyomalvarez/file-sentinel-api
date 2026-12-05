@@ -1,4 +1,7 @@
 import hashlib
+import json
+import logging
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -8,6 +11,8 @@ import filetype
 
 from src.modules.scans.models import ScanRecord
 from src.modules.scans.repository import ScanRepository
+
+logger = logging.getLogger("file_sentinel.audit")
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB (RNF-02)
 CHUNK_SIZE = 64 * 1024  # 64 KB por chunk para procesamiento en streaming
@@ -23,6 +28,10 @@ ALLOWED_MIME_EXTENSIONS: dict[str, set[str]] = {
 
 class FileTooLargeError(Exception):
     """Se lanza cuando el archivo supera el límite máximo permitido en bytes."""
+
+
+class EmptyFileError(Exception):
+    """Se lanza cuando el archivo subido está vacío (0 bytes)."""
 
 
 class AsyncReadableStream(Protocol):
@@ -77,9 +86,10 @@ class ScanService:
     ) -> ScanRecord:
         """
         Lee el archivo en streaming en memoria, calcula su SHA-256 real,
-        valida tamaño (<= 10 MB), magic bytes vs extensión, consulta la blocklist
-        y persiste los metadatos de auditoría.
+        valida que no esté vacío y <= 10 MB, verifica magic bytes vs extensión,
+        consulta la blocklist, persiste metadatos y emite un log estructurado de auditoría.
         """
+        started_at = time.perf_counter()
         hasher = hashlib.sha256()
         total_size = 0
         header_buffer = bytearray()
@@ -99,6 +109,9 @@ class ScanService:
             if len(header_buffer) < HEADER_SAMPLE_SIZE:
                 needed = HEADER_SAMPLE_SIZE - len(header_buffer)
                 header_buffer.extend(chunk[:needed])
+
+        if total_size == 0:
+            raise EmptyFileError("El archivo está vacío (0 bytes)")
 
         sha256_hash = hasher.hexdigest()
         safe_filename = sanitize_filename(filename)
@@ -128,7 +141,22 @@ class ScanService:
             "scanned_at": datetime.now(UTC),
         }
 
-        return await self.repository.create_scan_record(scan_data)
+        record = await self.repository.create_scan_record(scan_data)
+        duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
+
+        logger.info(
+            json.dumps(
+                {
+                    "event": "file_scanned",
+                    "scan_id": str(record.id),
+                    "sha256": record.sha256_hash,
+                    "status": record.status,
+                    "duration_ms": duration_ms,
+                }
+            )
+        )
+
+        return record
 
     async def list_scans(self, page: int, size: int) -> tuple[list[ScanRecord], int]:
         """Obtiene el historial paginado de análisis."""

@@ -3,19 +3,19 @@ from sqlalchemy.orm import DeclarativeBase
 
 from src.core.config import settings
 
-# Creamos el motor asíncrono
-engine = create_async_engine(settings.DATABASE_URL, echo=True)
+# Motor asíncrono (echo desactivado por defecto para no exponer SQL en producción)
+engine = create_async_engine(settings.DATABASE_URL, echo=settings.DB_ECHO)
 
-# Creamos la fábrica de sesiones
+# Fábrica de sesiones asíncronas
 AsyncSessionLocal = async_sessionmaker(
     bind=engine, class_=AsyncSession, expire_on_commit=False
 )
 
-# Clase base para nuestros modelos
+
 class Base(DeclarativeBase):
     pass
 
-# Dependencia para inyectar la sesión de BD en los endpoints
+
 async def get_db():
     async with AsyncSessionLocal() as session:
         yield session

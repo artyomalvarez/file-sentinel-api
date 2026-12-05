@@ -3,6 +3,7 @@ import hashlib
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from src.core.config import settings
 from src.core.limiter import limiter
 from src.main import app
 from src.modules.scans.router import get_scan_service
@@ -14,10 +15,13 @@ from tests.test_scan_service import (
     FakeScanRepository,
 )
 
+TEST_ADMIN_KEY = "test-admin-secret-key"
+
 
 @pytest.fixture(autouse=True)
-def reset_state():
-    """Reinicia el almacenamiento en memoria del rate limiter y los overrides entre tests."""
+def reset_state(monkeypatch: pytest.MonkeyPatch):
+    """Reinicia el almacenamiento en memoria del rate limiter, API key y overrides."""
+    monkeypatch.setattr(settings, "ADMIN_API_KEY", TEST_ADMIN_KEY)
     limiter._storage.reset()
     yield
     app.dependency_overrides.clear()
@@ -51,6 +55,26 @@ async def test_health_endpoint():
     assert response.json() == {"status": "ok", "service": "file-sentinel-api"}
 
 
+async def test_get_scans_requires_valid_api_key(
+    fake_repo: FakeScanRepository, monkeypatch: pytest.MonkeyPatch
+):
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        no_key_resp = await client.get("/api/v1/scans")
+        bad_key_resp = await client.get("/api/v1/scans", headers={"X-API-Key": "wrong"})
+
+        # Fail-closed cuando ADMIN_API_KEY no está configurada
+        monkeypatch.setattr(settings, "ADMIN_API_KEY", "")
+        empty_config_resp = await client.get(
+            "/api/v1/scans", headers={"X-API-Key": TEST_ADMIN_KEY}
+        )
+
+    assert no_key_resp.status_code == 401
+    assert bad_key_resp.status_code == 401
+    assert empty_config_resp.status_code == 401
+
+
 async def test_post_scan_valid_pdf_and_list_scans(fake_repo: FakeScanRepository):
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
@@ -59,7 +83,10 @@ async def test_post_scan_valid_pdf_and_list_scans(fake_repo: FakeScanRepository)
             "/api/v1/scans",
             files={"file": ("reporte.pdf", VALID_PDF, "application/pdf")},
         )
-        list_resp = await client.get("/api/v1/scans?page=1&size=10")
+        list_resp = await client.get(
+            "/api/v1/scans?page=1&size=10",
+            headers={"X-API-Key": TEST_ADMIN_KEY},
+        )
 
     assert post_resp.status_code == 200
     body = post_resp.json()
@@ -74,6 +101,19 @@ async def test_post_scan_valid_pdf_and_list_scans(fake_repo: FakeScanRepository)
     list_body = list_resp.json()
     assert list_body["total"] == 1
     assert list_body["items"][0]["scan_id"] == body["scan_id"]
+
+
+async def test_post_scan_empty_file_returns_422(fake_repo: FakeScanRepository):
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/scans",
+            files={"file": ("vacio.pdf", b"", "application/pdf")},
+        )
+
+    assert response.status_code == 422
+    assert "vacío" in response.json()["detail"]
 
 
 async def test_post_scan_eicar_returns_suspicious(fake_repo: FakeScanRepository):
@@ -93,6 +133,7 @@ async def test_post_scan_eicar_returns_suspicious(fake_repo: FakeScanRepository)
 
 
 async def test_post_scan_oversized_file_returns_413(fake_repo: FakeScanRepository):
+    # Supera 10 MB pero por debajo del límite del middleware HTTP -> lo corta ScanService
     oversized = b"0" * (MAX_FILE_SIZE + 1)
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
@@ -104,6 +145,57 @@ async def test_post_scan_oversized_file_returns_413(fake_repo: FakeScanRepositor
 
     assert response.status_code == 413
     assert "10 MB" in response.json()["detail"]
+
+
+async def test_middleware_rejects_oversized_content_length_before_multipart():
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/scans",
+            content=b"small",
+            headers={"Content-Length": str(settings.MAX_REQUEST_BODY_BYTES + 100)},
+        )
+
+    assert response.status_code == 413
+
+
+async def test_middleware_rejects_oversized_chunked_stream():
+    boundary = "sentineltestboundary"
+
+    async def oversized_chunks():
+        yield (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="stream.pdf"\r\n'
+            "Content-Type: application/pdf\r\n\r\n"
+        ).encode()
+        chunk = b"X" * (1024 * 1024)  # 1 MB por chunk
+        for _ in range(12):  # 12 MB sin Content-Length
+            yield chunk
+        yield f"\r\n--{boundary}--\r\n".encode()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/scans",
+            content=oversized_chunks(),
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+
+    assert response.status_code == 413
+
+
+async def test_cors_blocks_unlisted_origin():
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        evil_resp = await client.get("/health", headers={"Origin": "https://evil.example"})
+        allowed_origin = settings.allowed_origins_list[0]
+        ok_resp = await client.get("/health", headers={"Origin": allowed_origin})
+
+    assert "access-control-allow-origin" not in evil_resp.headers
+    assert ok_resp.headers.get("access-control-allow-origin") == allowed_origin
 
 
 async def test_post_scan_rate_limit_blocks_sixth_request(fake_repo: FakeScanRepository):

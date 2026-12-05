@@ -4,7 +4,9 @@ from fastapi.responses import RedirectResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
+from src.core.config import settings
 from src.core.limiter import limiter
+from src.core.security import MaxBodySizeMiddleware
 from src.modules.scans.router import router as scans_router
 
 app = FastAPI(
@@ -17,13 +19,20 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# Configuración de Ciberseguridad: CORS (Control de acceso)
+# Límite estricto de tamaño en la capa de entrada HTTP (antes de parsear multipart)
+app.add_middleware(
+    MaxBodySizeMiddleware,
+    max_body_bytes=settings.MAX_REQUEST_BODY_BYTES,
+)
+
+# Configuración de Ciberseguridad: CORS restringido por variable de entorno
+allowed_origins = settings.allowed_origins_list
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # En producción, cambiar "*" por tu dominio real
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=allowed_origins,
+    allow_credentials="*" not in allowed_origins,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-API-Key", "Authorization"],
 )
 
 

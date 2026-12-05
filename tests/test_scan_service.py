@@ -1,4 +1,6 @@
 import hashlib
+import json
+import logging
 from io import BytesIO
 
 import pytest
@@ -6,6 +8,7 @@ import pytest
 from src.modules.scans.models import ScanRecord
 from src.modules.scans.service import (
     MAX_FILE_SIZE,
+    EmptyFileError,
     FileTooLargeError,
     ScanService,
     sanitize_filename,
@@ -150,6 +153,32 @@ async def test_scan_file_exceeding_10mb_raises_error_without_persisting():
         await service.scan_file(oversized_stream, "gigante.pdf")
 
     assert len(repo.records) == 0
+
+
+async def test_scan_empty_file_raises_empty_file_error():
+    repo = FakeScanRepository()
+    service = ScanService(repo)
+
+    with pytest.raises(EmptyFileError):
+        await service.scan_file(AsyncBytesStream(b""), "vacio.pdf")
+
+    assert len(repo.records) == 0
+
+
+async def test_scan_emits_structured_audit_log(caplog: pytest.LogCaptureFixture):
+    repo = FakeScanRepository()
+    service = ScanService(repo)
+
+    with caplog.at_level(logging.INFO, logger="file_sentinel.audit"):
+        record = await service.scan_file(AsyncBytesStream(VALID_PDF), "audit.pdf")
+
+    assert len(caplog.records) == 1
+    payload = json.loads(caplog.records[0].message)
+    assert payload["event"] == "file_scanned"
+    assert payload["scan_id"] == str(record.id)
+    assert payload["sha256"] == record.sha256_hash
+    assert payload["status"] == "clean"
+    assert isinstance(payload["duration_ms"], float)
 
 
 async def test_list_scans_returns_paginated_items():

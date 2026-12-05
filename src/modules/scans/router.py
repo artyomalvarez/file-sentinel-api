@@ -5,9 +5,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
 from src.core.limiter import limiter
+from src.core.security import verify_admin_api_key
 from src.modules.scans.repository import ScanRepository
 from src.modules.scans.schemas import ScanListResponse, ScanResponse
-from src.modules.scans.service import FileTooLargeError, ScanService
+from src.modules.scans.service import EmptyFileError, FileTooLargeError, ScanService
 
 router = APIRouter(prefix="/api/v1/scans", tags=["Scans"])
 
@@ -30,6 +31,11 @@ async def upload_and_scan(
     """
     try:
         db_record = await service.scan_file(file, file.filename)
+    except EmptyFileError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     except FileTooLargeError as exc:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -48,14 +54,18 @@ async def upload_and_scan(
     )
 
 
-@router.get("", response_model=ScanListResponse)
+@router.get(
+    "",
+    response_model=ScanListResponse,
+    dependencies=[Depends(verify_admin_api_key)],
+)
 async def list_scans(
     service: Annotated[ScanService, Depends(get_scan_service)],
     page: int = Query(1, ge=1, description="Número de página"),
     size: int = Query(20, ge=1, le=100, description="Elementos por página (máx 100)"),
 ):
     """
-    Lista el historial de análisis leyendo desde PostgreSQL.
+    Lista el historial de análisis leyendo desde PostgreSQL (requiere X-API-Key).
     """
     items, total = await service.list_scans(page, size)
 
