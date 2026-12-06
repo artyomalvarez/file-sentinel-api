@@ -29,12 +29,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Crear usuario no-root dedicado (principio de mínimo privilegio)
-RUN groupadd --system appgroup && \
+# Parchear paquetes del SO base, reducir superficie eliminando pip/setuptools
+# en runtime y crear usuario no-root dedicado (principio de mínimo privilegio)
+RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/* && \
+    /usr/local/bin/python -m pip uninstall -y pip setuptools wheel || true && \
+    groupadd --system appgroup && \
     useradd --system --gid appgroup --create-home appuser
 
 # Copiar únicamente el virtualenv y el código necesario para ejecutar la API
 COPY --from=builder /opt/venv /opt/venv
+RUN /opt/venv/bin/python -m pip uninstall -y pip setuptools wheel || true
 COPY --chown=appuser:appgroup src/ ./src/
 COPY --chown=appuser:appgroup alembic/ ./alembic/
 COPY --chown=appuser:appgroup alembic.ini .
