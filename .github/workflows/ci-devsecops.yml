@@ -108,7 +108,7 @@ jobs:
           docker run --rm --entrypoint sh file-sentinel-api:ci -c 'test ! -f /app/.env'
 
       - name: Scan Docker image for CRITICAL/HIGH CVEs (Trivy)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: file-sentinel-api:ci
           format: table
