@@ -3,7 +3,7 @@
 # ==============================================================================
 # Stage 1: Builder (instala dependencias en un virtualenv aislado)
 # ==============================================================================
-FROM python:3.14-slim AS builder
+FROM python:3.15-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -21,7 +21,7 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 # ==============================================================================
 # Stage 2: Runtime (imagen mínima y endurecida sin usuario root)
 # ==============================================================================
-FROM python:3.14-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
