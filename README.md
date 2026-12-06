@@ -162,6 +162,7 @@ RUN_DB_TESTS=1 pytest --cov=src --cov-report=term-missing --cov-fail-under=80
 
 ## Documentación Técnica
 
+- [`docs/deploy-free.md`](docs/deploy-free.md) — Despliegue gratuito (0 USD) en Render + Neon PostgreSQL.
 - [`docs/scope.md`](docs/scope.md) — Alcance, requisitos (`RF-*`, `RNF-*`), deuda técnica asumida y registro de decisiones.
 - [`docs/api-contract.md`](docs/api-contract.md) — Especificación REST de endpoints, códigos HTTP y esquemas.
 - [`docs/project-context.md`](docs/project-context.md) — Arquitectura modular y controles OWASP.

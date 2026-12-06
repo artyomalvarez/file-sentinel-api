@@ -3,8 +3,13 @@ from sqlalchemy.orm import DeclarativeBase
 
 from src.core.config import settings
 
-# Motor asíncrono (echo desactivado por defecto para no exponer SQL en producción)
-engine = create_async_engine(settings.DATABASE_URL, echo=settings.DB_ECHO)
+# Motor asíncrono (pool_pre_ping evita conexiones cerradas en BD serverless como Neon)
+engine = create_async_engine(
+    settings.async_database_url,
+    echo=settings.DB_ECHO,
+    pool_pre_ping=True,
+    pool_recycle=300,
+)
 
 # Fábrica de sesiones asíncronas
 AsyncSessionLocal = async_sessionmaker(
