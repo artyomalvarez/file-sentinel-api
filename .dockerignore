@@ -3,6 +3,7 @@
 .venv
 .env
 .env.*
+.neon
 __pycache__
 *.pyc
 *.pyo
