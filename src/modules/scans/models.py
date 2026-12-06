@@ -1,7 +1,9 @@
 from datetime import datetime
 from uuid import UUID, uuid4
-from sqlalchemy import String, Integer, DateTime, func, JSON
+
+from sqlalchemy import JSON, DateTime, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
+
 from src.core.database import Base
 
 

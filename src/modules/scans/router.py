@@ -1,82 +1,46 @@
-from datetime import datetime, timezone
-from uuid import uuid4
-import filetype
-from fastapi import APIRouter, UploadFile, File, Query, Depends, status, HTTPException, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
 from src.core.limiter import limiter
-from src.modules.scans.schemas import ScanResponse, ScanListResponse
+from src.core.security import verify_admin_api_key
 from src.modules.scans.repository import ScanRepository
+from src.modules.scans.schemas import ScanListResponse, ScanResponse
+from src.modules.scans.service import EmptyFileError, FileTooLargeError, ScanService
 
 router = APIRouter(prefix="/api/v1/scans", tags=["Scans"])
 
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
-ALLOWED_MIMES = ["application/pdf", "image/png", "image/jpeg"]
+
+def get_scan_service(db: Annotated[AsyncSession, Depends(get_db)]) -> ScanService:
+    """Inyección de dependencias de la capa de servicio."""
+    return ScanService(ScanRepository(db))
 
 
 @router.post("", response_model=ScanResponse, status_code=status.HTTP_200_OK)
-@limiter.limit("5/minute")  # ESCUDO 3: Máximo 5 subidas por minuto por IP
+@limiter.limit("5/minute")  # Máximo 5 subidas por minuto por IP
 async def upload_and_scan(
     request: Request,  # Requerido por slowapi
-    file: UploadFile = File(..., description="Archivo a analizar (Max 10MB)"),
-    db: AsyncSession = Depends(get_db),
+    file: Annotated[UploadFile, File(description="Archivo a analizar (Max 10MB)")],
+    service: Annotated[ScanService, Depends(get_scan_service)],
 ):
     """
-    Sube un archivo, valida su tamaño y magic bytes, consulta la lista negra y guarda el resultado.
+    Sube un archivo, calcula su SHA-256 en streaming, valida magic bytes y lista negra,
+    y guarda los metadatos de auditoría en PostgreSQL.
     """
-    repo = ScanRepository(db)
-
-    # ESCUDO 2: Validar tamaño (Prevención DoS - OWASP A05)
-    file.file.seek(0, 2)  # Ir al final del archivo
-    file_size = file.file.tell()
-    file.file.seek(0)  # Volver al inicio
-
-    if file_size > MAX_FILE_SIZE:
+    try:
+        db_record = await service.scan_file(file, file.filename)
+    except EmptyFileError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except FileTooLargeError as exc:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="El archivo supera el límite permitido de 10 MB",
-        )
-
-    # Leer el contenido en memoria (nunca se guarda en disco)
-    content = await file.read()
-
-    # ESCUDO 1: Validación de Magic Bytes (OWASP A04/A05)
-    kind = filetype.guess(content)
-    if not kind:
-        detected_mime = "unknown/unknown"
-        reasons = ["mime_mismatch"]
-        scan_status = "suspicious"
-    else:
-        detected_mime = kind.mime
-        if detected_mime not in ALLOWED_MIMES:
-            reasons = ["mime_mismatch"]
-            scan_status = "suspicious"
-        else:
-            reasons = []
-            scan_status = "clean"
-
-    # TODO (Bloque 5): Calcular el SHA-256 real del archivo
-    mock_hash = f"mock_hash_{uuid4().hex[:8]}"
-
-    # Verificamos la lista negra
-    is_blocked = await repo.check_blocklist(mock_hash)
-    if is_blocked:
-        scan_status = "suspicious"
-        reasons.append("hash_in_blocklist")
-
-    scan_data = {
-        "id": uuid4(),
-        "filename": file.filename or "unknown",
-        "sha256_hash": mock_hash,
-        "size_bytes": file_size,
-        "detected_mime": detected_mime,
-        "status": scan_status,
-        "reasons": reasons,
-        "scanned_at": datetime.now(timezone.utc),
-    }
-
-    db_record = await repo.create_scan_record(scan_data)
+            detail=str(exc),
+        ) from exc
 
     return ScanResponse(
         scan_id=db_record.id,
@@ -90,17 +54,20 @@ async def upload_and_scan(
     )
 
 
-@router.get("", response_model=ScanListResponse)
+@router.get(
+    "",
+    response_model=ScanListResponse,
+    dependencies=[Depends(verify_admin_api_key)],
+)
 async def list_scans(
+    service: Annotated[ScanService, Depends(get_scan_service)],
     page: int = Query(1, ge=1, description="Número de página"),
     size: int = Query(20, ge=1, le=100, description="Elementos por página (máx 100)"),
-    db: AsyncSession = Depends(get_db),
 ):
     """
-    Lista el historial de análisis leyendo desde PostgreSQL.
+    Lista el historial de análisis leyendo desde PostgreSQL (requiere X-API-Key).
     """
-    repo = ScanRepository(db)
-    items, total = await repo.get_scan_records(page, size)
+    items, total = await service.list_scans(page, size)
 
     response_items = [
         ScanResponse(

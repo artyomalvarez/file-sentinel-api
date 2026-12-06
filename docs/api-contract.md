@@ -1,7 +1,7 @@
 # Contrato de API — File Sentinel API (v1)
 
-> Documento de especificación de endpoints y modelos de datos para la versión 1.0 (MVP).
-> Define la interfaz que expone el backend para clientes y consumidores.
+> Documento de especificación de endpoints y modelos de datos para la versión 1.0.
+> Define la interfaz HTTP que expone el backend para clientes y consumidores.
 
 ---
 
@@ -11,6 +11,7 @@
 - **Versión de API:** `1.0.0`
 - **Formato de datos:** JSON (salvo uploads `multipart/form-data`)
 - **Documentación interactiva:** `/docs` (Swagger UI) y `/redoc` (ReDoc)
+- **Endpoints auxiliares:** `GET /` (redirección `307` a `/docs`) y `GET /health` (`200 OK`)
 
 ---
 
@@ -18,11 +19,12 @@
 
 ### 2.1. Escanear Archivo
 
-Recibe un archivo por HTTP, analiza su hash SHA-256, determina su tipo MIME real por magic bytes y devuelve el veredicto de seguridad.
+Recibe un archivo por HTTP, valida tamaño máximo en capa HTTP y en streaming, calcula su hash SHA-256, determina su tipo MIME real por magic bytes y coherencia con la extensión, verifica la blocklist y devuelve el veredicto preliminar de seguridad.
 
 - **Método:** `POST`
 - **Ruta:** `/api/v1/scans`
 - **Content-Type:** `multipart/form-data`
+- **Rate Limit:** `5/minute` por IP origen (`429 Too Many Requests` al superar el límite).
 
 #### Parámetros del Request:
 | Campo | Tipo | Requerido | Descripción |
@@ -45,6 +47,8 @@ Recibe un archivo por HTTP, analiza su hash SHA-256, determina su tipo MIME real
 }
 ```
 
+> **Nota sobre `status: "clean"`:** Indica que el archivo superó los controles preliminares implementados (magic bytes, coherencia de extensión y ausencia del SHA-256 en la `blocklist`). **No certifica** ausencia de malware desconocido o exploits embebidos sin análisis antivirus profundo.
+
 Ejemplo de archivo sospechoso:
 ```json
 {
@@ -62,8 +66,9 @@ Ejemplo de archivo sospechoso:
 ```
 
 ##### Códigos de error esperados:
-- **`413 Payload Too Large`**: El archivo excede el tamaño máximo permitido (10 MB).
-- **`422 Unprocessable Entity`**: Archivo ausente o vacío (0 bytes).
+- **`413 Content Too Large`**: El archivo supera los 10 MB o el cuerpo HTTP excede el límite configurado en `MaxBodySizeMiddleware`.
+- **`422 Unprocessable Content`**: Archivo ausente o vacío (`0` bytes).
+- **`429 Too Many Requests`**: Se excedió el límite de `5` peticiones por minuto por IP.
 
 ---
 
@@ -73,7 +78,13 @@ Consulta los registros de auditoría de análisis realizados previamente, ordena
 
 - **Método:** `GET`
 - **Ruta:** `/api/v1/scans`
+- **Autenticación:** Requiere cabecera `X-API-Key` válida (configurada vía `ADMIN_API_KEY`; responde *fail-closed* con `401 Unauthorized` si falta, es incorrecta o no hay clave configurada).
 - **Content-Type:** `application/json`
+
+#### Headers:
+| Header | Tipo | Requerido | Descripción |
+|---|---|---|---|
+| `X-API-Key` | `string` | Sí | Clave administrativa validada en tiempo constante (`secrets.compare_digest`). |
 
 #### Query Parameters:
 | Parámetro | Tipo | Requerido | Default | Descripción |
@@ -104,6 +115,9 @@ Consulta los registros de auditoría de análisis realizados previamente, ordena
 }
 ```
 
+##### Códigos de error esperados:
+- **`401 Unauthorized`**: Cabecera `X-API-Key` ausente, inválida o `ADMIN_API_KEY` sin configurar.
+
 ---
 
 ## 3. Esquemas de Datos (Schemas)
@@ -112,18 +126,18 @@ Consulta los registros de auditoría de análisis realizados previamente, ordena
 | Campo | Tipo | Descripción |
 |---|---|---|
 | `scan_id` | `UUID` | Identificador único del escaneo. |
-| `filename` | `string` | Nombre original del archivo recibido. |
+| `filename` | `string` | Nombre base sanitizado del archivo (sin rutas relativas/absolutas, máx. 255 caracteres). |
 | `sha256_hash` | `string` | Hash SHA-256 en formato hexadecimal (64 caracteres). |
 | `size_bytes` | `integer` | Tamaño del archivo en bytes. |
-| `detected_mime` | `string` | Tipo MIME detectado mediante inspección de magic bytes. |
-| `status` | `string` (`"clean"` \| `"suspicious"`) | Veredicto de seguridad. |
-| `reasons` | `List[string]` | Lista de motivos en caso de veredicto `suspicious` (`mime_mismatch`, `hash_in_blocklist`). Vacío si `clean`. |
+| `detected_mime` | `string` | Tipo MIME detectado mediante inspección de magic bytes (`unknown/unknown` si no se reconoce). |
+| `status` | `string` (`"clean"` \| `"suspicious"`) | Veredicto preliminar de seguridad. |
+| `reasons` | `list[string]` | Motivos si es `suspicious` (`mime_mismatch`, `hash_in_blocklist`). Vacío si `clean`. |
 | `scanned_at` | `datetime` | Marca de tiempo UTC en formato ISO 8601. |
 
 ### 3.2. `ScanListResponse`
 | Campo | Tipo | Descripción |
 |---|---|---|
-| `items` | `List[ScanResponse]` | Lista de escaneos para la página solicitada. |
+| `items` | `list[ScanResponse]` | Lista de escaneos para la página solicitada. |
 | `total` | `integer` | Total de registros existentes en base de datos. |
 | `page` | `integer` | Página actual consultada. |
 | `size` | `integer` | Tamaño de página actual. |

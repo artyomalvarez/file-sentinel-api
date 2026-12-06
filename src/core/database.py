@@ -1,20 +1,26 @@
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+
 from src.core.config import settings
 
-# Creamos el motor asíncrono
-engine = create_async_engine(settings.DATABASE_URL, echo=True)
+# Motor asíncrono (pool_pre_ping evita conexiones cerradas en BD serverless como Neon)
+engine = create_async_engine(
+    settings.async_database_url,
+    echo=settings.DB_ECHO,
+    pool_pre_ping=True,
+    pool_recycle=300,
+)
 
-# Creamos la fábrica de sesiones
+# Fábrica de sesiones asíncronas
 AsyncSessionLocal = async_sessionmaker(
     bind=engine, class_=AsyncSession, expire_on_commit=False
 )
 
-# Clase base para nuestros modelos
+
 class Base(DeclarativeBase):
     pass
 
-# Dependencia para inyectar la sesión de BD en los endpoints
+
 async def get_db():
     async with AsyncSessionLocal() as session:
         yield session

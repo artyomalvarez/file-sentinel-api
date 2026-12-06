@@ -29,10 +29,8 @@ integraciones externas.
 
 ## 2. Actores
 
-- **Cliente API:** cualquier sistema que envía archivos al endpoint de
-  análisis. En el MVP no se autentica (decisión A1).
-- **Administrador del sistema:** consulta el historial de análisis.
-  En el MVP no se autentica (decisión A1). Ver §10 (deuda técnica).
+- **Cliente API:** cualquier sistema que envía archivos al endpoint `POST /api/v1/scans`.
+- **Administrador del sistema:** consulta el historial de análisis (`GET /api/v1/scans`) autenticándose mediante cabecera `X-API-Key`.
 
 ---
 
@@ -64,10 +62,10 @@ Estas funcionalidades **no** forman parte del MVP y se documentan como
 trabajo futuro:
 
 - App móvil Flutter.
-- Integración con VirusTotal u otro antivirus externo.
-- Autenticación JWT con usuarios y roles (decisión A1: se pospone).
+- Integración con VirusTotal, ClamAV o YARA.
+- Autenticación JWT multi-usuario con roles (el MVP usa `X-API-Key` administrativa para el historial).
 - Almacenamiento persistente del contenido del archivo.
-- Rate limiting por IP o por cliente.
+- Rate limiting distribuido con Redis (el MVP implementa rate limiting por IP en memoria con `SlowAPI`).
 - Interfaz gráfica web.
 - Análisis de malware por firma o comportamiento.
 
@@ -147,39 +145,40 @@ prueba. No hay endpoint para añadir hashes en el MVP.
 El MVP se considera terminado cuando **todas** estas casillas están
 marcadas:
 
-- [ ] Ambos endpoints implementados y visibles en `/docs`.
-- [ ] Los 6 criterios de aceptación (CA-01 a CA-06) pasan en CI.
-- [ ] Cobertura de tests ≥ 80 % en la capa `service.py`.
-- [ ] `ruff check` y `bandit` sin hallazgos de severidad alta.
-- [ ] `pip-audit` sin vulnerabilidades de severidad alta.
-- [ ] README con instrucciones de ejecución local probadas desde cero.
-- [ ] Imagen Docker construida y ejecutada localmente con éxito.
-- [ ] Desplegado en Azure App Service y accesible por URL pública.
-- [ ] Workflow de GitHub Actions ejecutando tests en cada PR.
-- [ ] `docs/scope.md` y `docs/api-contract.md` versionados.
+- [x] Ambos endpoints implementados y visibles en `/docs`.
+- [x] Los criterios de aceptación (CA-01 a CA-05) pasan en tests automatizados y CI.
+- [x] Cobertura de tests ≥ 80 % (`service.py` al 100 %, total > 95 % con BD).
+- [x] `ruff check` y `bandit` sin hallazgos.
+- [x] `pip-audit` sin vulnerabilidades conocidas en `requirements.txt`.
+- [x] README con instrucciones de ejecución local probadas desde cero.
+- [x] Imagen Docker multi-stage no-root construida y ejecutada localmente con éxito.
+- [ ] Despliegue en la nube accesible por URL pública (opcional / Bloque 8).
+- [x] Workflow de GitHub Actions ejecutando tests y controles DevSecOps en cada PR.
+- [x] `docs/scope.md`, `docs/project-context.md` y `docs/api-contract.md` versionados.
 
 ---
 
 ## 10. Deuda técnica asumida (consciente)
 
-Las siguientes limitaciones son **decisiones conscientes** del MVP, no
+Las siguientes limitaciones son **decisiones conscientes** del proyecto, no
 olvidos. Se documentan para que el lector (o el entrevistador) sepa que
 fueron evaluadas y pospuestas con criterio:
 
-- **Sin autenticación ni autorización.** El endpoint `GET /api/v1/scans`
-  queda abierto. Se pospone a v2 con JWT (Bloque 4 de la guía).
-  Riesgo aceptado: el MVP no se expone a datos sensibles reales.
-- **Sin rate limiting.** Un cliente puede saturar el endpoint. Se
-  pospone a v2 con middleware o API Gateway.
-- **Sin integración con antivirus externo.** El veredicto se basa en
-  hash contra blocklist local y validación de tipo, no en análisis de
-  contenido malicioso.
+- **Autenticación por API Key única (sin RBAC/JWT).** `GET /api/v1/scans`
+  se protegió con `X-API-Key` (*fail-closed* con `secrets.compare_digest`),
+  dejando un esquema multi-usuario con JWT y roles para v2.
+- **Rate limiting en memoria (no distribuido).** `SlowAPI` protege con
+  `5/minute` por IP en una instancia; en un despliegue horizontal multi-réplica
+  requerirá backend en Redis.
+- **Sin integración con antivirus externo.** El veredicto `clean` significa que
+  superó la validación preliminar de magic bytes/extensión y no figura en
+  `blocklist`, no que esté certificado libre de malware desconocido (v2: ClamAV/YARA).
 - **Sin almacenamiento del archivo.** Imposibilita análisis posteriores
   o re-procesamiento, pero elimina riesgos de path traversal y
-  almacenamiento de contenido malicioso.
+  retención de contenido potencialmente malicioso.
 - **Sin UI.** Solo API y documentación OpenAPI.
 - **Blocklist poblada manualmente.** No hay endpoint de gestión de
-  hashes; se usa un script de seed.
+  hashes; se usa `scripts/seed_blocklist.py`.
 
 ---
 
@@ -187,7 +186,7 @@ fueron evaluadas y pospuestas con criterio:
 
 | ID | Decisión | Alternativa descartada | Motivo |
 |---|---|---|---|
-| A | A1: sin autenticación en MVP | A2 (API Key), A3 (JWT) | Minimizar alcance; JWT se aborda completo en v2. |
+| A | A2: `X-API-Key` en historial (`GET /scans`), `POST /scans` público con rate limit | A1 (sin auth), A3 (JWT completo) | Evita enumeración del historial sin inflar el alcance del MVP; JWT queda para v2. |
 | B | B3: `suspicious` = fallo de validación o hash en blocklist | B1 (solo validación), B2 (solo blocklist) | Coincide con el caso de uso original de consulta a BD interna. |
 | C | C1: archivo en memoria, se descarta tras análisis | C2 (disco temporal) | Elimina superficie de ataque y job de limpieza. |
 | D | Allowlist PDF, PNG, JPEG validada por magic bytes | Validar solo por extensión | Extensión y `Content-Type` son falsificables. |

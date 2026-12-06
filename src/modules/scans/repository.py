@@ -1,6 +1,7 @@
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.modules.scans.models import ScanRecord, Blocklist
+
+from src.modules.scans.models import Blocklist, ScanRecord
 
 
 class ScanRepository:
