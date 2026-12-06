@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(
 
 
 async def test_repository_crud_and_blocklist_against_postgres():
-    engine = create_async_engine(settings.DATABASE_URL, echo=False)
+    engine = create_async_engine(settings.async_database_url, echo=False)
     session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
 
     test_hash = f"ci_{uuid4().hex}".ljust(64, "0")[:64]
