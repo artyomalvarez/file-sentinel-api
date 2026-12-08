@@ -9,7 +9,7 @@ fastapi==0.162.0
 filetype==1.2.0
 greenlet==3.5.6
 h11==0.16.0
-idna==3.20
+idna==3.21
 limits==5.8.0
 Mako==1.4.3
 MarkupSafe==3.0.4
